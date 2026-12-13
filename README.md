@@ -15,9 +15,13 @@ open, then swim out before the returning tide closes over the reef.
 
 - **WASD / arrows** — swim (queued turns, smooth cell-to-cell movement);
   swipe or tap around the maze on touch screens
+- **Space** — sonar ping: charts the reef around Pip for 3s of tide
 - **Enter** — dive / next depth · **P** pause · **M** mute · **R** new run
+- **The sea rewrites the reef**: every surge slides coral walls open or
+  shut (never sealing the conch or gate away), so a memorised route rots
 - **Pearls** in open shells score +100 and favour dead ends, so exploring a
-  wrong-looking turn pays
+  wrong-looking turn pays; one **golden pearl** per depth hides in the
+  farthest dead end for +300, and Pip's golden trail marks every cell swum
 - **Currents** are fast lanes that carry you one extra cell with the flow,
   **whirlpools** swap you across the
   reef, **bubble vents** buy +12s of tide

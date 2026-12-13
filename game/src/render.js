@@ -34,9 +34,12 @@ export function draw(ctx, g, dt) {
   if (g.shake > 0) ctx.translate((Math.random() - 0.5) * 10 * g.shake, (Math.random() - 0.5) * 10 * g.shake);
   const geo = cellGeom(g);
   drawMazeFloor(ctx, g, geo);
+  drawTrail(ctx, g, geo);
   drawFeatures(ctx, g, geo);
   drawWalls(ctx, g, geo);
+  drawShiftedWalls(ctx, g, geo);
   drawGateAndConch(ctx, g, geo);
+  drawSonar(ctx, g, geo);
   for (const j of g.jellies) drawJelly(ctx, j, geo);
   drawTurtle(ctx, g, geo);
   drawParticles(ctx, g, geo);
@@ -86,17 +89,31 @@ function drawMazeFloor(ctx, g, geo) {
   ctx.strokeStyle = 'rgba(255,243,176,0.35)'; ctx.lineWidth = 2; ctx.stroke();
   for (let y = 0; y < g.cfg.rows; y++) for (let x = 0; x < g.cfg.cols; x++) {
     const explored = g.explored[idx(g.maze, x, y)];
-    ctx.fillStyle = (x + y) % 2 ? pal.sand : pal.sand2;
-    ctx.globalAlpha = explored ? 1 : 0.52;
-    ctx.fillRect(geo.ox + x * s, geo.oy + y * s, s + 0.5, s + 0.5);
-    ctx.globalAlpha = 1;
-    if (!explored) { ctx.fillStyle = 'rgba(10,70,100,0.28)'; ctx.fillRect(geo.ox + x * s, geo.oy + y * s, s, s); }
+    if (explored) {
+      ctx.fillStyle = (x + y) % 2 ? pal.sand : pal.sand2;
+      ctx.fillRect(geo.ox + x * s, geo.oy + y * s, s + 0.5, s + 0.5);
+      // Caustic shimmer on charted sand.
+      ctx.fillStyle = 'rgba(255,255,255,0.20)';
+      ctx.beginPath();
+      ctx.ellipse(geo.ox + (x + 0.5) * s + Math.sin(clock * 1.6 + x * 1.3 + y) * s * 0.12,
+        geo.oy + (y + 0.5) * s, s * 0.34, s * 0.13, 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Uncharted reef sits under deep water: dark teal, faint grid, so the
+      // bright charted route reads instantly even shrunk on a contact sheet.
+      ctx.fillStyle = (x + y) % 2 ? '#14586e' : '#175f76';
+      ctx.fillRect(geo.ox + x * s, geo.oy + y * s, s + 0.5, s + 0.5);
+      ctx.strokeStyle = 'rgba(160,225,245,0.13)'; ctx.lineWidth = 1;
+      ctx.strokeRect(geo.ox + x * s + 0.5, geo.oy + y * s + 0.5, s - 1, s - 1);
+    }
     // Seeded decor: shells, starfish, pebbles, caustic sparkle.
     const h = hash2(x, y, g.maze.seed);
     const px = geo.ox + (x + 0.2 + h * 0.6) * s, py = geo.oy + (y + 0.25 + ((h * 7) % 1) * 0.5) * s;
+    ctx.globalAlpha = explored ? 1 : 0.35;
     if (h > 0.86) drawStarfish(ctx, px, py, s * 0.16, '#ff9e5e');
     else if (h > 0.74) { ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.beginPath(); ctx.ellipse(px, py, s * 0.11, s * 0.07, h * 3, 0, Math.PI * 2); ctx.fill(); }
     else if (h < 0.1) { ctx.fillStyle = 'rgba(120,90,60,0.35)'; ctx.beginPath(); ctx.arc(px, py, s * 0.06, 0, Math.PI * 2); ctx.fill(); }
+    ctx.globalAlpha = 1;
     if (explored && h > 0.45 && h < 0.55) {
       ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.6;
       ctx.beginPath(); ctx.arc(cx(geo, x), cy(geo, y), s * 0.3, clock + h * 9, clock + h * 9 + 1.7); ctx.stroke();
@@ -115,6 +132,72 @@ function drawStarfish(ctx, x, y, r, color) {
   ctx.closePath(); ctx.fill(); ctx.restore();
 }
 
+// Pip's swum route: a golden dotted ribbon, so the chart filling and every
+// wrong turn already paid for are visible in a single frame.
+function drawTrail(ctx, g, geo) {
+  if (!g.trail || g.trail.length < 2) return;
+  const { s } = geo;
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(255,150,20,0.95)'; ctx.lineWidth = Math.max(4, s * 0.17);
+  ctx.setLineDash([0.1, s * 0.3]);
+  ctx.beginPath();
+  g.trail.forEach((c, i) => {
+    const x = cx(geo, c.x), y = cy(geo, c.y);
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  ctx.lineTo(cx(geo, g.player.px), cy(geo, g.player.py));
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Sonar: expanding rings from Pip plus a bright wedge toward the objective.
+function drawSonar(ctx, g, geo) {
+  if (!g.sonarT || g.sonarT <= 0) return;
+  const { s } = geo, x = cx(geo, g.player.px), y = cy(geo, g.player.py);
+  const prog = 1 - g.sonarT / 1.25;
+  ctx.save();
+  for (let i = 0; i < 3; i++) {
+    const r = Math.max(2, (prog * 4.4 - i * 0.85) * s);
+    if (r <= 2) continue;
+    ctx.strokeStyle = `rgba(139,233,253,${0.85 - i * 0.24})`;
+    ctx.lineWidth = 3.5 - i * 0.8;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+  }
+  const target = g.hasConch ? g.gate : g.conch;
+  const ang = Math.atan2(target.y - g.player.py, target.x - g.player.px);
+  ctx.fillStyle = 'rgba(255,209,102,0.42)';
+  ctx.beginPath(); ctx.moveTo(x, y);
+  ctx.arc(x, y, s * 2.3, ang - 0.34, ang + 0.34); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+// Walls the last surge moved glow teal (opened) or magenta (closed) with
+// slide arrows, so "the sea rewrites the maze" is seen, not just claimed.
+function drawShiftedWalls(ctx, g, geo) {
+  if (!g.shifted || !g.shifted.length) return;
+  const { s } = geo;
+  ctx.save(); ctx.lineCap = 'round';
+  for (const w of g.shifted) {
+    const alpha = Math.min(1, w.t / 1.2) * (0.72 + Math.sin(clock * 7) * 0.28);
+    const x0 = geo.ox + w.x * s, y0 = geo.oy + w.y * s;
+    const horiz = w.dir.dy !== 0;
+    const x1 = horiz ? x0 : x0 + s, y1 = horiz ? y0 + s : y0;
+    const x2 = horiz ? x0 + s : x0 + s, y2 = horiz ? y0 + s : y0 + s;
+    ctx.strokeStyle = w.opened ? `rgba(64,255,214,${alpha})` : `rgba(255,84,160,${alpha})`;
+    ctx.lineWidth = Math.max(6, s * 0.26);
+    ctx.shadowColor = w.opened ? '#40ffd6' : '#ff54a0'; ctx.shadowBlur = 12;
+    ctx.setLineDash([s * 0.22, s * 0.13]);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.setLineDash([]);
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    ctx.fillStyle = w.opened ? '#40ffd6' : '#ff54a0';
+    ctx.font = `900 ${Math.max(11, s * 0.34)}px system-ui`; ctx.textAlign = 'center';
+    ctx.fillText(w.opened ? '⇤⇥' : '⇥⇤', mx, my - s * 0.14);
+  }
+  ctx.restore();
+}
+
 function drawWalls(ctx, g, geo) {
   const pal = g.cfg.palette, { s } = geo;
   ctx.save(); ctx.lineCap = 'round';
@@ -126,10 +209,17 @@ function drawWalls(ctx, g, geo) {
     if (y === g.cfg.rows - 1 && (w & 4)) segs.push([x0, y0 + s, x0 + s, y0 + s, x, y]);
     if (x === g.cfg.cols - 1 && (w & 2)) segs.push([x0 + s, y0, x0 + s, y0 + s, x, y]);
   }
-  for (const pass of [[pal.coral2, s * 0.34], [pal.coral, s * 0.24]]) {
-    ctx.strokeStyle = pass[0]; ctx.lineWidth = pass[1];
+  // Drop shadow, dark base, bright body, sunlit crest: coral with depth.
+  const passes = [
+    ['rgba(6,40,56,0.38)', s * 0.36, s * 0.07],
+    [pal.coral2, s * 0.34, 0],
+    [pal.coral, s * 0.235, 0],
+    ['rgba(255,255,255,0.38)', s * 0.085, -s * 0.055],
+  ];
+  for (const [color, width, off] of passes) {
+    ctx.strokeStyle = color; ctx.lineWidth = width;
     ctx.beginPath();
-    for (const [x1, y1, x2, y2] of segs) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
+    for (const [x1, y1, x2, y2] of segs) { ctx.moveTo(x1 + off, y1 + off); ctx.lineTo(x2 + off, y2 + off); }
     ctx.stroke();
   }
   // Coral knobs + kelp fronds along the walls so corridors read instantly.
@@ -229,10 +319,43 @@ function drawFeatures(ctx, g, geo) {
   }
 }
 
+function drawBeam(ctx, x, y, s, color) {
+  const grad = ctx.createLinearGradient(0, y - s * 2.6, 0, y);
+  grad.addColorStop(0, 'rgba(255,255,255,0)');
+  grad.addColorStop(1, color);
+  ctx.save(); ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.1, y - s * 2.6); ctx.lineTo(x + s * 0.1, y - s * 2.6);
+  ctx.lineTo(x + s * 0.42, y + s * 0.2); ctx.lineTo(x - s * 0.42, y + s * 0.2);
+  ctx.closePath(); ctx.fill(); ctx.restore();
+}
+
 function drawGateAndConch(ctx, g, geo) {
   const { s } = geo;
+  // Golden pearl: bigger, gold, beamed — the +300 detour.
+  if (g.golden && !g.golden.got) {
+    const x = cx(geo, g.golden.x), y = cy(geo, g.golden.y) + Math.sin(clock * 3.2) * s * 0.05;
+    drawBeam(ctx, x, y, s, 'rgba(255,196,64,0.4)');
+    ctx.save(); ctx.translate(x, y);
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, s * 0.66);
+    glow.addColorStop(0, 'rgba(255,196,64,0.85)'); glow.addColorStop(1, 'rgba(255,196,64,0)');
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(0, 0, s * 0.66, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#f7c8d8';
+    ctx.beginPath(); ctx.ellipse(0, s * 0.2, s * 0.4, s * 0.2, 0, 0, Math.PI); ctx.fill();
+    const pg = ctx.createRadialGradient(-s * 0.08, -s * 0.12, 1, 0, 0, s * 0.26);
+    pg.addColorStop(0, '#fff8d6'); pg.addColorStop(0.55, '#ffd166'); pg.addColorStop(1, '#e08a00');
+    ctx.fillStyle = pg; ctx.beginPath(); ctx.arc(0, 0, s * 0.25, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#b97a06'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#fff';
+    for (let i = 0; i < 4; i++) {
+      const a = clock * 2.4 + i * 1.57;
+      ctx.beginPath(); ctx.arc(Math.cos(a) * s * 0.4, Math.sin(a) * s * 0.3, 2.4, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
   // Shell gate (the way out) — chained shut until the conch is claimed.
   const gx = cx(geo, g.gate.x), gy = cy(geo, g.gate.y);
+  if (g.gateOpen) drawBeam(ctx, gx, gy, s, 'rgba(123,241,211,0.5)');
   ctx.save(); ctx.translate(gx, gy);
   const pulse = 1 + Math.sin(clock * 3.4) * 0.05;
   const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, s * 0.75 * pulse);
@@ -265,6 +388,7 @@ function drawGateAndConch(ctx, g, geo) {
   // Golden conch.
   if (!g.hasConch) {
     const x = cx(geo, g.conch.x), y = cy(geo, g.conch.y) + Math.sin(clock * 3) * s * 0.05;
+    drawBeam(ctx, x, y, s, 'rgba(255,183,3,0.45)');
     ctx.save(); ctx.translate(x, y); ctx.rotate(-0.5 + Math.sin(clock * 2) * 0.08);
     const cg = ctx.createRadialGradient(0, 0, 2, 0, 0, s * 0.62);
     cg.addColorStop(0, 'rgba(255,209,102,0.8)'); cg.addColorStop(1, 'rgba(255,209,102,0)');
@@ -425,7 +549,12 @@ function drawHud(ctx, g) {
   ctx.fillStyle = '#ffd166'; ctx.font = '900 34px Georgia, serif'; ctx.textAlign = 'left';
   ctx.fillText('TIDELINE', 24, 42);
   ctx.fillStyle = '#d9f4ff'; ctx.font = '700 14px system-ui';
-  ctx.fillText(`The reef maze the sea rewrites · Depth ${g.depth + 1}/5 — ${g.cfg.name}`, 24, 66);
+  const sub = `The reef maze the sea rewrites · Depth ${g.depth + 1}/5 — ${g.cfg.name}`;
+  ctx.fillText(sub, 24, 66);
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = i < g.depth ? '#7bf1d3' : i === g.depth ? '#ffd166' : 'rgba(217,244,255,0.3)';
+    ctx.beginPath(); ctx.arc(228 + i * 18, 34, i === g.depth ? 7 : 5.5, 0, Math.PI * 2); ctx.fill();
+  }
   chip(ctx, 470, 14, 'SCORE', String(g.score), '#ffd166');
   chip(ctx, 598, 14, 'PEARLS', `${g.pearlsGot}/${g.pearls.length}`);
   chip(ctx, 726, 14, 'CONCH', g.hasConch ? 'HELD ✓' : 'FIND IT', g.hasConch ? '#7bf1d3' : '#ffb703');
@@ -457,7 +586,12 @@ function drawPanel(ctx, g) {
     ctx.beginPath(); ctx.arc(ox + (cell.x + 0.5) * cs, oy + (cell.y + 0.5) * cs, r, 0, Math.PI * 2); ctx.fill();
     if (ring) { ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(ox + (cell.x + 0.5) * cs, oy + (cell.y + 0.5) * cs, r + 4 + Math.sin(clock * 4) * 1.5, 0, Math.PI * 2); ctx.stroke(); }
   };
+  if (g.trail) for (const c of g.trail) {
+    ctx.fillStyle = 'rgba(255,170,40,0.9)';
+    ctx.beginPath(); ctx.arc(ox + (c.x + 0.5) * cs, oy + (c.y + 0.5) * cs, Math.max(1.6, cs * 0.16), 0, Math.PI * 2); ctx.fill();
+  }
   if (g.explored[idx(g.maze, g.gate.x, g.gate.y)] || g.hasConch) dot(g.gate, '#7bf1d3', 5, true);
+  if (g.golden && !g.golden.got && g.explored[idx(g.maze, g.golden.x, g.golden.y)]) dot(g.golden, '#ffd166', 4.5, true);
   if (!g.hasConch && g.explored[idx(g.maze, g.conch.x, g.conch.y)]) dot(g.conch, '#ffb703', 5, true);
   for (const j of g.jellies) if (g.explored[idx(g.maze, j.x, j.y)]) dot(j, '#ff8fab', 3.5, false);
   dot(g.player, '#1d9e57', 5.5, true);
@@ -483,27 +617,33 @@ function drawPanel(ctx, g) {
   ctx.fillStyle = '#ff8fab';
   ctx.fillText('♥'.repeat(Math.max(0, g.hearts)) + '♡'.repeat(Math.max(0, 3 - g.hearts)), x + 18, y + 18);
   ctx.fillStyle = '#d9f4ff'; ctx.font = '700 13px system-ui';
-  ctx.fillText(`seed ${g.seed} · ${g.cfg.cols}×${g.cfg.rows} reef`, x + 110, y + 18);
+  ctx.fillText(`seed ${g.seed}`, x + 110, y + 18);
+  if (g.combo >= 2) {
+    ctx.fillStyle = '#ffd166'; ctx.font = '900 14px system-ui'; ctx.textAlign = 'right';
+    ctx.fillText(`COMBO ×${g.combo}`, x + w - 18, y + 18);
+    ctx.textAlign = 'left';
+  }
   y += 36;
   // Legend
   ctx.fillStyle = '#ffd166'; ctx.font = '900 13px system-ui'; ctx.fillText('REEF GUIDE', x + 18, y + 14);
   const legend = [
     ['#ffffff', 'pearl in a shell  +100'],
+    ['#ffd166', 'golden pearl in a dead end  +300'],
     ['#ffb703', 'golden conch opens the gate'],
-    ['#0b6e99', 'current boosts you with the flow'],
-    ['#35c4e8', 'whirlpool swaps across the reef'],
+    ['#8be9fd', 'SPACE sonar charts around you  −3s'],
+    ['#40ffd6', 'surge slides coral walls open/shut'],
+    ['#35c4e8', 'whirlpool swaps · current boosts'],
     ['#a8ecff', 'bubble vent  +12s of tide'],
-    ['#453264', 'urchin  −8s and a heart'],
-    ['#ff8fab', 'jellyfish hunt by the shortest path'],
+    ['#ff8fab', 'jellyfish + urchins cost hearts/time'],
   ];
   ctx.font = '700 13.5px system-ui';
   legend.forEach(([color, text], i) => {
-    ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x + 27, y + 34 + i * 20, 6, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#eaf7ff'; ctx.fillText(text, x + 42, y + 39 + i * 20);
+    ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x + 27, y + 32 + i * 19, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#eaf7ff'; ctx.fillText(text, x + 42, y + 37 + i * 19);
   });
-  y += 34 + legend.length * 20 + 6;
+  y += 30 + legend.length * 19 + 2;
   ctx.fillStyle = 'rgba(217,244,255,0.85)'; ctx.font = '700 12.5px system-ui';
-  ctx.fillText('WASD / arrows swim · swipe or tap D-pad', x + 18, y + 12);
+  ctx.fillText('WASD / arrows swim · SPACE sonar · swipe', x + 18, y + 12);
   ctx.fillText('P pause · M mute · R new run', x + 18, y + 32);
   ctx.restore();
 }

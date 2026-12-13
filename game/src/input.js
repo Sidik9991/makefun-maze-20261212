@@ -9,7 +9,8 @@ const KEYMAP = {
 export function attachInput(canvas, handlers) {
   window.addEventListener('keydown', e => {
     if (KEYMAP[e.code]) { e.preventDefault(); handlers.move(KEYMAP[e.code]); }
-    else if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); handlers.confirm(); }
+    else if (e.code === 'Space') { e.preventDefault(); handlers.sonar(); }
+    else if (e.code === 'Enter') { e.preventDefault(); handlers.confirm(); }
     else if (e.code === 'KeyP' || e.code === 'Escape') handlers.pause();
     else if (e.code === 'KeyM') handlers.mute();
     else if (e.code === 'KeyR') handlers.restart();

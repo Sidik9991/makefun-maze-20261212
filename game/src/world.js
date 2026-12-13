@@ -1,8 +1,11 @@
 // world.js — TIDELINE run state and rules. Pip the reef turtle must find the
 // golden conch, open the shell gate and slip out before the tide returns.
 // Tools change the route: currents shove you a cell, whirlpools swap you
-// across the reef, bubble vents buy tide-time; urchins and jellyfish make a
-// wrong turn cost hearts and seconds. The chart fills as you swim.
+// across the reef, bubble vents buy tide-time, and a sonar ping charts the
+// reef around you for 3s of tide. The sea rewrites the maze: every surge
+// slides coral walls open or shut (never sealing the conch or gate away),
+// so a memorised route rots. Urchins and jellyfish make a wrong turn cost
+// hearts and seconds; Pip's golden trail marks every cell already swum.
 import { LEVELS, SCORE } from './levels.js';
 import { generateMaze, bfsDistances, bfsPath, deadEnds, open, idx, DIRS } from './maze.js';
 import { makeRng, shuffle } from './rng.js';
@@ -48,6 +51,14 @@ export function loadDepth(g, depth) {
   const pearls = [];
   for (const c of ends) { if (pearls.length >= Math.ceil(cfg.pearls * 0.6)) break; taken.add(idx(maze, c.x, c.y)); pearls.push({ x: c.x, y: c.y, got: false }); }
   for (const c of take(cfg.pearls - pearls.length)) pearls.push({ x: c.x, y: c.y, got: false });
+  // One golden pearl per depth, hidden in the farthest dead end: +300 for
+  // the detour a cautious swimmer would skip.
+  const goldenCell = deadEnds(maze)
+    .filter(c => !taken.has(idx(maze, c.x, c.y)))
+    .sort((a, b) => dist[idx(maze, b.x, b.y)] - dist[idx(maze, a.x, a.y)])[0]
+    || take(1)[0];
+  if (goldenCell) taken.add(idx(maze, goldenCell.x, goldenCell.y));
+  const golden = goldenCell ? { ...goldenCell, got: false } : null;
   const urchins = take(cfg.urchins).map(c => ({ ...c, hit: false }));
   const vents = take(cfg.vents).map(c => ({ ...c, used: false }));
   // Currents and whirlpools sit only on junctions (3+ open sides) so they are
@@ -98,12 +109,14 @@ export function loadDepth(g, depth) {
     speed: 0.62 + depth * 0.05 + i * 0.04, hue: [330, 275, 200, 15][i % 4], stun: 0,
   }));
   Object.assign(g, {
-    depth, cfg, maze, start, gate, conch, pearls, urchins, vents, currents,
+    depth, cfg, maze, start, gate, conch, pearls, golden, urchins, vents, currents,
     whirlpools: whirl, jellies, hasConch: false, gateOpen: false,
     player: { x: start.x, y: start.y, px: start.x, py: start.y, dir: DIRS[1], moving: null, invuln: 0, squash: 0 },
     explored: new Uint8Array(cfg.cols * cfg.rows),
     tide: cfg.tide, tideMax: cfg.tide, elapsed: 0, steps: 0, pearlsGot: 0,
     whirlCooldown: 0, combo: 0,
+    trail: [{ ...start }], sonarT: 0, sonarCd: 0,
+    surgeIn: 24 - depth * 2, shifted: [], surges: 0,
   });
   markExplored(g, start.x, start.y);
   g.message = `Depth ${depth + 1}: ${cfg.name} — find the golden conch`;
@@ -133,6 +146,70 @@ function burst(g, x, y, color, n = 14, speed = 1.6) {
   }
 }
 
+// Sonar ping: chart every cell within reach and ring the reef, for 3s of
+// tide. A route-planning tool with a price, not a free reveal.
+export function sonarPing(g) {
+  if (g.phase !== PHASE.PLAY || g.paused || g.sonarCd > 0) return;
+  g.sonarCd = 6; g.sonarT = 1.25;
+  g.tide = Math.max(1, g.tide - 3);
+  const p = g.player;
+  for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+    if (Math.hypot(dx, dy) > 4.2) continue;
+    const nx = p.x + dx, ny = p.y + dy;
+    if (nx >= 0 && ny >= 0 && nx < g.cfg.cols && ny < g.cfg.rows) g.explored[idx(g.maze, nx, ny)] = 1;
+  }
+  floater(g, p.x, p.y - 0.9, 'sonar −3s', '#8be9fd');
+  sfx.sonar();
+}
+
+// The sea rewrites the reef: a surge slides a few coral walls open or shut.
+// A wall only closes if Pip can still reach both conch and gate afterwards,
+// so the maze stays solvable — but the route home may not exist any more.
+function surge(g) {
+  const rng = makeRng((g.seed ^ (g.surges * 2654435761) ^ (g.depth * 97)) >>> 0);
+  g.surges++;
+  const p = g.player;
+  const busy = new Set([idx(g.maze, p.x, p.y), idx(g.maze, g.conch.x, g.conch.y), idx(g.maze, g.gate.x, g.gate.y),
+    ...g.jellies.map(j => idx(g.maze, j.x, j.y))]);
+  const candidates = [];
+  for (let y = 0; y < g.cfg.rows; y++) for (let x = 0; x < g.cfg.cols; x++) {
+    for (const d of [DIRS[1], DIRS[2]]) {
+      const nx = x + d.dx, ny = y + d.dy;
+      if (nx >= g.cfg.cols || ny >= g.cfg.rows) continue;
+      if (busy.has(idx(g.maze, x, y)) || busy.has(idx(g.maze, nx, ny))) continue;
+      candidates.push([x, y, d]);
+    }
+  }
+  let moved = 0;
+  for (const [x, y, d] of shuffle(rng, candidates)) {
+    if (moved >= 3) break;
+    const closed = (g.maze.walls[idx(g.maze, x, y)] & d.bit) !== 0;
+    if (closed) {
+      g.maze.walls[idx(g.maze, x, y)] &= ~d.bit;
+      g.maze.walls[idx(g.maze, x + d.dx, y + d.dy)] &= ~d.opp;
+      g.shifted.push({ x, y, dir: d, opened: true, t: 3 });
+      moved++;
+    } else {
+      g.maze.walls[idx(g.maze, x, y)] |= d.bit;
+      g.maze.walls[idx(g.maze, x + d.dx, y + d.dy)] |= d.opp;
+      const reach = bfsDistances(g.maze, p.x, p.y);
+      if (reach[idx(g.maze, g.conch.x, g.conch.y)] >= 0 && reach[idx(g.maze, g.gate.x, g.gate.y)] >= 0) {
+        g.shifted.push({ x, y, dir: d, opened: false, t: 3 });
+        moved++;
+      } else {
+        g.maze.walls[idx(g.maze, x, y)] &= ~d.bit;
+        g.maze.walls[idx(g.maze, x + d.dx, y + d.dy)] &= ~d.opp;
+      }
+    }
+  }
+  if (moved) {
+    g.message = 'THE REEF SHIFTED — coral walls slid in the surge';
+    g.messageT = 3;
+    g.shake = Math.max(g.shake, 0.55);
+    sfx.surge();
+  }
+}
+
 export function tryMove(g, dir) {
   if (g.phase !== PHASE.PLAY || g.paused) return;
   const p = g.player;
@@ -150,6 +227,8 @@ function arrive(g) {
   const p = g.player;
   p.x = p.moving.tx; p.y = p.moving.ty; p.px = p.x; p.py = p.y; p.moving = null;
   g.steps++; g.stepsTotal++;
+  g.trail.push({ x: p.x, y: p.y });
+  if (g.trail.length > 220) g.trail.splice(0, g.trail.length - 220);
   markExplored(g, p.x, p.y);
   sfx.step();
   // Pearls
@@ -161,6 +240,14 @@ function arrive(g) {
       burst(g, p.x, p.y, '#ffffff', 12, 1.2);
       sfx.pearl(g.combo);
     }
+  }
+  // Golden pearl: the far dead end pays triple.
+  if (g.golden && !g.golden.got && g.golden.x === p.x && g.golden.y === p.y) {
+    g.golden.got = true; g.combo++;
+    g.score += SCORE.golden;
+    floater(g, p.x, p.y - 0.8, `+${SCORE.golden} GOLDEN PEARL`, '#ffd166');
+    burst(g, p.x, p.y, '#ffd166', 34, 2.4);
+    sfx.golden();
   }
   // Conch
   if (!g.hasConch && g.conch.x === p.x && g.conch.y === p.y) {
@@ -262,6 +349,12 @@ export function update(g, dt) {
   g.elapsed += dt; g.timeTotal += dt;
   g.tide -= dt;
   g.whirlCooldown = Math.max(0, g.whirlCooldown - dt);
+  g.sonarCd = Math.max(0, g.sonarCd - dt);
+  g.sonarT = Math.max(0, g.sonarT - dt);
+  for (const s of g.shifted) s.t -= dt;
+  g.shifted = g.shifted.filter(s => s.t > 0);
+  g.surgeIn -= dt;
+  if (g.surgeIn <= 0) { g.surgeIn = 24 - g.depth * 2; surge(g); }
   const p = g.player;
   p.invuln = Math.max(0, p.invuln - dt);
   p.squash = Math.max(0, p.squash - dt * 6);

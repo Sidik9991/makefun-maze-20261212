@@ -1,6 +1,6 @@
 // main.js — boot and the fixed-step loop. Parses ?seed= and ?shot= so a run
 // (and its screenshots) reproduce exactly, then hands input to the world.
-import { newRun, update, tryMove, nextDepth, PHASE } from './world.js';
+import { newRun, update, tryMove, sonarPing, nextDepth, PHASE } from './world.js';
 import { draw } from './render.js';
 import { attachInput } from './input.js';
 import { applyShot } from './shots.js';
@@ -29,6 +29,7 @@ function restart() {
 attachInput(canvas, {
   move(dir) { ensureAudio(); if (game.phase === PHASE.TITLE) game.phase = PHASE.PLAY; tryMove(game, dir); },
   confirm,
+  sonar() { ensureAudio(); if (game.phase === PHASE.TITLE) game.phase = PHASE.PLAY; else sonarPing(game); },
   pause() { if (game.phase === PHASE.PLAY) game.paused = !game.paused; },
   mute() { toggleMute(); },
   restart,

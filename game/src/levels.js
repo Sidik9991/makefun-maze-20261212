@@ -23,4 +23,4 @@ export const LEVELS = [
     palette: { deep: '#3a1454', water: '#5b2a86', sand: '#f0dfba', sand2: '#e0c894',
       coral: '#ffb703', coral2: '#e07a1f', kelp: '#38b2a8', accent: '#fff3b0', panel: '#2a0f40' } },
 ];
-export const SCORE = { pearl: 100, conch: 250, vent: 40, depth: 500, tideBonus: 10 };
+export const SCORE = { pearl: 100, golden: 300, conch: 250, vent: 40, depth: 500, tideBonus: 10 };
